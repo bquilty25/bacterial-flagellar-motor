@@ -19,9 +19,12 @@ if (!renderer.capabilities.isWebGL2 || !gl.getExtension('EXT_color_buffer_float'
 renderer.setPixelRatio(1);
 renderer.autoClear = false;
 
+// Phones and tablets get a lighter default: no ray tracing, a smaller pixel budget and a tighter detail range.
+// Everything can still be switched on from Settings.
+const MOBILE = matchMedia('(pointer: coarse)').matches;
 const state = {
   playing: true, dir: 1, speed: 1, autoSlow: true, cut: 'envelope',
-  rt: true, rtshadow: false, taa: true, mblur: true, bloom: true, dof: true, ao: true, shadows: true, grain: true,
+  rt: !MOBILE, rtshadow: false, taa: true, mblur: true, bloom: true, dof: true, ao: true, shadows: true, grain: true,
   exposure: 1.0, quality: 'auto', dyn: 1,
   visible: new Array(NC).fill(true),
 };
@@ -155,7 +158,7 @@ const layers = [
   makeLayer(model.coarse.posRad, model.coarse.colComp, model.coarse.spin, false),
   null, null,
 ];
-const resBuf = dynBuffers(900000), atomBuf = dynBuffers(420000);
+const resBuf = dynBuffers(MOBILE ? 320000 : 900000), atomBuf = dynBuffers(MOBILE ? 200000 : 420000);
 layers[1] = makeLayer(resBuf.posRad, resBuf.colComp, resBuf.spin, true);
 layers[2] = makeLayer(atomBuf.posRad, atomBuf.colComp, atomBuf.spin, true);
 layers[0].g.instanceCount = model.coarse.n; layers[1].g.instanceCount = 0; layers[2].g.instanceCount = 0;
@@ -180,19 +183,24 @@ const lightMat = fsMat(S.LIGHT_FRAG, {
 }, envDefs);
 
 // ray tracing: bead BVHs packed into float textures
-const trace = buildTraceData(model.coarse, model.stators, [C.OANT]);
-const dataTex = (data, rows, type) => {
-  const t = new THREE.DataTexture(data, TEX_W, rows, THREE.RGBAFormat, type);
-  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t;
-};
-const rtMat = fsMat(S.RT_FRAG, {
-  tNodes: { value: dataTex(trace.nodeTex, trace.nodeRows, THREE.FloatType) }, tSph: { value: dataTex(trace.sph, trace.sphRows, THREE.FloatType) },
-  tSphCol: { value: dataTex(trace.col, trace.sphRows, THREE.UnsignedByteType) },
-  tG0: { value: null }, tG1: { value: null }, tG2: { value: null }, envMap: { value: envTex },
-  uProj: U.uProj, uViewInv: lightMat.uniforms.uViewInv, uLightW: lightMat.uniforms.uLightW, uSun: lightMat.uniforms.uSun,
-  uRoots: { value: new THREE.Vector3(...trace.roots) }, uParams: { value: new THREE.Vector4() }, uComp: U.uComp,
-  uStators: { value: new Float32Array(model.stators.flat()) }, uGear: { value: -GEAR }, uMode: { value: 0 },
-}, { ...envDefs, NC, NSTAT: N_STATORS, MAXIT: 160, RANGE: '26.0' });
+// Built the first time ray tracing is switched on, so devices that leave it off never pay for it.
+let trace = null, rtMat = null;
+function ensureRt() {
+  if (rtMat) return;
+  trace = buildTraceData(model.coarse, model.stators, [C.OANT]);
+  const dataTex = (data, rows, type) => {
+    const t = new THREE.DataTexture(data, TEX_W, rows, THREE.RGBAFormat, type);
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t;
+  };
+  rtMat = fsMat(S.RT_FRAG, {
+    tNodes: { value: dataTex(trace.nodeTex, trace.nodeRows, THREE.FloatType) }, tSph: { value: dataTex(trace.sph, trace.sphRows, THREE.FloatType) },
+    tSphCol: { value: dataTex(trace.col, trace.sphRows, THREE.UnsignedByteType) },
+    tG0: { value: null }, tG1: { value: null }, tG2: { value: null }, envMap: { value: envTex },
+    uProj: U.uProj, uViewInv: lightMat.uniforms.uViewInv, uLightW: lightMat.uniforms.uLightW, uSun: lightMat.uniforms.uSun,
+    uRoots: { value: new THREE.Vector3(...trace.roots) }, uParams: { value: new THREE.Vector4() }, uComp: U.uComp,
+    uStators: { value: new Float32Array(model.stators.flat()) }, uGear: { value: -GEAR }, uMode: { value: 0 },
+  }, { ...envDefs, NC, NSTAT: N_STATORS, MAXIT: 160, RANGE: '26.0' });
+}
 const rtAccMat = fsMat(S.RT_ACC_FRAG, { tCurA: { value: null }, tCurB: { value: null }, tHistA: { value: null }, tHistB: { value: null }, tG2: { value: null }, uAcc: { value: new THREE.Vector3() } }, { RT_DIV });
 const rtBlurMat = fsMat(S.RT_BLUR_FRAG, { tA: { value: null }, tB: { value: null } });
 const texel = () => ({ value: new THREE.Vector2() });
@@ -210,7 +218,7 @@ const pickBuf = new Float32Array(4);
 let iw = 0, ih = 0, cw = 0, ch = 0, gb, rtLit, rtHist = [], rtA, rtB, bloomDown = [], bloomUp = [], histIdx = 0, historyValid = false;
 const hdr = (w, h) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, stencilBuffer: false });
 // Pixel budgets. "auto" and "native" aim for one render pixel per screen pixel; auto backs off if frames run long.
-const QUALITY = { auto: 9.0e6, native: 1.7e7, medium: 3.0e6, low: 1.2e6 };
+const QUALITY = { auto: MOBILE ? 1.8e6 : 9.0e6, native: 1.7e7, medium: 3.0e6, low: 1.2e6 };
 let rtCur, rtAcc = [], rtIdx = 0, rtValid = false, hw = 0, hh = 0;
 const rtTarget = (w, h) => new THREE.WebGLMultipleRenderTargets(w, h, 2, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, stencilBuffer: false });
 function resize(force) {
@@ -245,7 +253,9 @@ const goal = { T: new THREE.Vector3(...HOME.T), d: HOME.d, yaw: HOME.yaw, pitch:
 const D_MIN = 1.2, D_MAX = 520;
 const projNJ = new THREE.Matrix4(), vpCur = new THREE.Matrix4(), vpPrev = new THREE.Matrix4(), tmpM = new THREE.Matrix4();
 const camDir = new THREE.Vector3(), v3 = new THREE.Vector3();
-function flyTo(p) { goal.T.set(...p.T); goal.d = p.d; goal.yaw = p.yaw; goal.pitch = p.pitch; }
+// On a portrait screen the view is narrow, so preset views stand further back to keep the subject in frame.
+const portraitFit = () => { const a = canvas.clientWidth / Math.max(1, canvas.clientHeight); return a < 1 ? Math.min(1.8, 0.95 / a) : 1; };
+function flyTo(p) { goal.T.set(...p.T); goal.d = clamp(p.d * portraitFit(), D_MIN, D_MAX); goal.yaw = p.yaw; goal.pitch = p.pitch; }
 const PRESETS = [
   { name: 'Basal body', ...HOME },
   { name: 'Whole model', T: [0, 88, 0], d: 480, yaw: 0.45, pitch: 0.1 },
@@ -362,7 +372,31 @@ function setPlaying(p) { state.playing = p; $('play').textContent = p ? 'Pause' 
 function bindUi() {
   buildComponentList();
   $('play').addEventListener('click', () => setPlaying(!state.playing));
-  $('dir').addEventListener('click', () => { state.dir = -state.dir; $('dir').textContent = state.dir > 0 ? 'Counter-clockwise' : 'Clockwise'; });
+  const narrow = matchMedia('(max-width: 720px)');
+  const dirLabel = () => {
+    $('dir').textContent = narrow.matches ? (state.dir > 0 ? 'CCW' : 'CW') : (state.dir > 0 ? 'Counter-clockwise' : 'Clockwise');
+    $('dir').setAttribute('aria-label', state.dir > 0 ? 'Rotating counter-clockwise. Reverse.' : 'Rotating clockwise. Reverse.');
+  };
+  dirLabel(); narrow.addEventListener('change', dirLabel);
+  $('dir').addEventListener('click', () => { state.dir = -state.dir; dirLabel(); });
+  if (MOBILE) $('help').textContent = 'Drag to orbit, pinch to zoom, two fingers to pan, double-tap to focus.';
+  $('fx-rt').checked = state.rt;
+  // phone sheets: one open at a time, closed again by touching the 3D view
+  const sheet = (name) => {
+    const open = name && !document.body.classList.contains('sheet-' + name) ? name : null;
+    document.body.classList.toggle('sheet-parts', open === 'parts');
+    document.body.classList.toggle('sheet-settings', open === 'settings');
+    $('m-parts').setAttribute('aria-expanded', String(open === 'parts'));
+    $('m-settings').setAttribute('aria-expanded', String(open === 'settings'));
+    if (open === 'settings') $('right').querySelector('details').open = true;
+  };
+  $('m-parts').addEventListener('click', () => sheet('parts'));
+  $('m-settings').addEventListener('click', () => sheet('settings'));
+  canvas.addEventListener('pointerdown', () => sheet(null));
+  $('more').addEventListener('click', () => {
+    const on = document.body.classList.toggle('more');
+    $('more').setAttribute('aria-expanded', String(on)); $('more').textContent = on ? 'Less' : 'More';
+  });
   $('speed').addEventListener('input', (e) => { state.speed = +e.target.value; });
   $('autoslow').addEventListener('change', (e) => { state.autoSlow = e.target.checked; });
   $('cut').addEventListener('change', (e) => { state.cut = e.target.value; lodDirty = true; });
@@ -391,6 +425,7 @@ let lodDirty = true; const lodGen = { F: new THREE.Vector3(1e9, 0, 0), d: 0, ang
 function lodRadii(d) {
   // Radii are quantised to a few steps so that zooming regenerates the detail set only now and then.
   const q = (x, steps) => steps.find((s) => x <= s) ?? steps[steps.length - 1];
+  if (MOBILE) return [d < 150 ? q(d * 0.8, [14, 22, 34]) : 0, d < 28 ? q(d * 0.8, [5, 7, 9.5]) : 0];
   return [d < 320 ? q(d * 1.6, [24, 36, 54, 90]) : 0, d < 34 ? q(d * 0.9, [5, 7, 9.5, 13]) : 0];
 }
 function updateComp() {
@@ -422,7 +457,7 @@ function maybeRegen(angle) {
   lodDirty = false; updateComp();
   const uc = U.uComp.value;
   for (let c = 0; c < NC; c++) {
-    rB[c] = state.visible[c] ? (LIPID.includes(c) ? Math.min(rb, 28) : rb) : 0;
+    rB[c] = state.visible[c] ? (LIPID.includes(c) ? Math.min(rb, MOBILE ? 12 : 28) : rb) : 0;
     uc[c * 4 + 2] = rB[c];
   }
   if (rb > 0) model.emit([view.T.x, view.T.y, view.T.z], angle, rB, rc, cutFlags, 0, resBuf, atomBuf);
@@ -527,6 +562,7 @@ function frame(now) {
 
   // ray-traced shadows, diffuse bounce and reflections at reduced resolution, accumulated over time
   if (state.rt) {
+    ensureRt();
     const ru = rtMat.uniforms;
     ru.tG0.value = gb.texture[0]; ru.tG1.value = gb.texture[1]; ru.tG2.value = gb.texture[2];
     // traced rays find real occlusion, so the environment can be a little brighter than the screen-space path uses
@@ -646,6 +682,7 @@ function frame(now) {
 }
 
 bindUi();
+flyTo(PRESETS[0]);   // applies the portrait adjustment to the opening view
 updateComp();
 $('total-atoms').textContent = (model.totals.atoms / 1e6).toFixed(1);
 resize(true);
@@ -654,7 +691,7 @@ requestAnimationFrame((t) => { last = t; tick(t); });
 
 // Small handle for the console: inspect state, or time the pipeline with viewer.bench().
 window.viewer = {
-  state, view, goal, model, rtMat, trace,
+  state, view, goal, model, get rtMat() { return rtMat; }, get trace() { return trace; },
   profile(n = 20) {
     let t = performance.now();
     for (let i = 0; i < 3; i++) frame(t += 16.7);

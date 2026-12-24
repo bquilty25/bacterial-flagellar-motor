@@ -86,17 +86,54 @@ dl { margin: 0; }
 .err { color: #ffb4a0; max-width: 46ch; }
 .zoom { display: none; }
 
-@media (max-width: 820px) {
-  #left { width: 190px; max-height: 46%; }
-  #right { width: 176px; }
-  #scale { display: none; }
-  #info { left: 16px; right: 16px; width: auto; bottom: 120px; }
-  .zoom { display: inline-block; }
+.mbtn, #more { display: none; }
+
+/* Mid-width windows: keep the control bar clear of the scale panel. */
+@media (min-width: 721px) and (max-width: 1280px) {
+  #bottom { left: 264px; right: 16px; transform: none; max-width: none; }
+  #info { bottom: 150px; }
 }
-@media (max-width: 480px) {
-  #right { top: auto; bottom: 120px; right: 16px; }
-  #right .stats { display: none; }
-  #bottom { gap: 6px 8px; padding: 8px; }
+
+/* Phones: one slim title bar, one slim control bar, everything else in sheets opened on request. */
+@media (max-width: 720px) {
+  button, select { min-height: 40px; }
+  #left { top: 8px; left: 8px; right: 8px; width: auto; max-height: none; }
+  #left header { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 0; }
+  #left header h1 { font-size: 15px; flex: 1; }
+  #left header p { display: none; }
+  .mbtn { display: flex; gap: 6px; }
+  #left details { display: none; max-height: 56vh; border-top: 1px solid var(--line); }
+  body.sheet-parts #left details { display: block; }
+  #left details > summary { display: none; }
+  .comp { padding: 3px 0; }
+  .comp input { width: 18px; height: 18px; }
+  .comp button { min-height: 36px; }
+
+  #right { display: none; top: 62px; left: 8px; right: 8px; width: auto; max-height: 60vh; overflow: auto; }
+  body.sheet-settings #right { display: grid; }
+  #right details > summary { display: none; }
+  .fx label, .fx .row { min-height: 34px; }
+
+  #scale { top: 62px; bottom: auto; left: 8px; width: auto; padding: 6px 10px; display: flex; align-items: center; gap: 10px; }
+  #scale .lods, #lod-note { display: none; }
+  body.sheet-parts #scale, body.sheet-settings #scale { display: none; }
+
+  #bottom { left: 8px; right: 8px; bottom: 8px; transform: none; max-width: none; padding: 8px; gap: 8px; justify-content: flex-start; }
+  #bottom .grp { flex: 1; }
+  #bottom .grp button { flex: 1; padding: 5px 6px; }
+  #more, .zoom { display: flex; }
+  .zoom { flex: 0 0 auto !important; }
+  .zoom button { min-width: 44px; height: 40px; }
+  .adv { display: none !important; }
+  body.more .adv { display: flex !important; min-height: 40px; flex: 1 1 100%; justify-content: space-between; }
+  body.more .adv input[type=range] { flex: 1; max-width: 60%; }
+  #presets { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; margin: 0 -8px; padding: 0 8px; }
+  #presets::-webkit-scrollbar { display: none; }
+  #presets button { flex: none; }
+
+  #info { left: 8px; right: 8px; width: auto; bottom: 122px; }
+  body.more #info { bottom: 262px; }
+  #tip { display: none; }
 }
 </style>
 </head>
@@ -107,7 +144,11 @@ dl { margin: 0; }
 <aside id="left" class="panel">
   <header>
     <h1>Bacterial flagellar motor</h1>
-    <p>Procedural model, <span id="total-atoms">7.0</span> million atoms. Drag to orbit, scroll to zoom, right-drag to pan, double-click to focus.</p>
+    <p>Procedural model, <span id="total-atoms">7.0</span> million atoms. <span id="help">Drag to orbit, scroll to zoom, right-drag to pan, double-click to focus.</span></p>
+    <div class="mbtn">
+      <button id="m-parts" type="button" aria-expanded="false">Parts</button>
+      <button id="m-settings" type="button" aria-expanded="false">Settings</button>
+    </div>
   </header>
   <details open>
     <summary>Components</summary>
@@ -159,12 +200,12 @@ dl { margin: 0; }
     <button id="play" type="button" aria-pressed="true">Pause</button>
     <button id="dir" type="button" title="Reverse the direction of rotation">Counter-clockwise</button>
   </div>
-  <label>Speed <input id="speed" type="range" min="0.1" max="3" step="0.05" value="1"></label>
-  <label><input id="autoslow" type="checkbox" checked>Slow down when zoomed in</label>
-  <label>Cutaway
+  <div class="grp zoom"><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="more" type="button" aria-expanded="false">More</button></div>
+  <label class="adv">Speed <input id="speed" type="range" min="0.1" max="3" step="0.05" value="1"></label>
+  <label class="adv"><span><input id="autoslow" type="checkbox" checked> Slow down when zoomed in</span></label>
+  <label class="adv">Cutaway
     <select id="cut"><option value="envelope">Cell envelope</option><option value="full">Full section</option><option value="none">None</option></select>
   </label>
-  <div class="grp zoom"><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="zoom-in" type="button" aria-label="Zoom in">+</button></div>
   <div id="presets"></div>
 </nav>
 
